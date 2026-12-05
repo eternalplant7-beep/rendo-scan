@@ -7,6 +7,11 @@
 <title>rendo Scan</title>
 <link rel="icon" href="icon.png">
 <link rel="apple-touch-icon" href="icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="rendo Scan">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
@@ -131,6 +136,10 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const eur = c => (Number(c || 0) / 100).toLocaleString('fr-FR', {style: 'currency', currency: 'EUR'});
 const dateFr = d => d ? new Date(d + 'T12:00:00').toLocaleDateString('fr-FR', {day: 'numeric', month: 'long'}) : '';
 const store = {get: k => { try { return localStorage.getItem(k) || ''; } catch { return ''; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} }, del: k => { try { localStorage.removeItem(k); } catch {} }};
+const STANDALONE = (() => { try { return navigator.standalone === true || matchMedia('(display-mode: standalone)').matches; } catch { return false; } })();
+const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
+const pairCode = text => { const m = /(?:^|[#&?])pair=([a-f0-9]{64})\b/.exec(String(text || '')); return m ? m[1] : ''; };
+const INSTALL = `<div class="card pad" style="margin-top:12px"><h2>📲 Pour ne plus jamais rescanner</h2><p class="muted">${IOS ? 'Dans Safari, touche <b>Partager</b> (le carré avec la flèche) › <b>Sur l’écran d’accueil</b> › <b>Ajouter</b>.' : 'Dans le menu du navigateur (⋮), touche <b>Ajouter à l’écran d’accueil</b>.'} Ouvre ensuite <b>rendo Scan</b> depuis l’icône, et scanne le QR d’appairage <b>depuis l’appli</b> (une seule fois). Après, l’appli reste autorisée.</p></div>`;
 const vibrate = p => { try { navigator.vibrate && navigator.vibrate(p); } catch {} };
 let toastT;
 const toast = (msg, bad) => { const t = document.getElementById('toast'); t.textContent = msg; t.className = 'toast show' + (bad ? ' bad' : ''); clearTimeout(toastT); toastT = setTimeout(() => t.className = 'toast', 2600); };
@@ -164,13 +173,14 @@ const skuFrom = text => { const t = String(text || '').trim(); const h = t.inclu
 /* ---------------- Écrans ---------------- */
 function notPaired(msg) {
   app.innerHTML = `${top()}<div class="hero">${face(96)}<h1>Téléphone non autorisé</h1><p>${esc(msg || 'Seuls tes téléphones appairés peuvent ouvrir tes pièces.')}</p></div>
-  <div class="card pad"><h2>Autoriser ce téléphone</h2><p class="muted">Sur le PC, ouvre rendo › <b>Réglages › Téléphones</b> › <b>Ajouter un téléphone</b>, puis scanne le QR qui s’affiche avec l’appareil photo de ce téléphone. 2 téléphones maximum par session.</p></div>`;
+  <div class="card pad stack"><h2>Autoriser ce téléphone</h2><p class="muted">Sur le PC, ouvre rendo › <b>Réglages › Téléphones</b> › <b>Ajouter un téléphone</b>, puis scanne le QR qui s’affiche avec le bouton ci-dessous. 2 téléphones maximum par session.</p>
+  <button class="btn primary" data-act="pairscan">${I.scan} Scanner le QR d’appairage</button></div>${STANDALONE ? '' : INSTALL}`;
 }
 function pairScreen(code) {
   const ua = navigator.userAgent, guess = /iPhone/.test(ua) ? 'iPhone' : /Android/.test(ua) ? 'Android' : 'Téléphone';
   app.innerHTML = `${top()}<div class="hero">${face(96, '#D197FF', 'open')}<h1>Autoriser ce téléphone ?</h1><p>Il pourra ouvrir et modifier tes pièces en scannant les étiquettes.</p></div>
   <form class="card pad stack" id="pf"><label for="pn"><b>Nom du téléphone</b></label><input class="search" id="pn" maxlength="40" value="${esc(guess + ' de ')}" autocomplete="off">
-  <button class="btn primary" type="submit">Autoriser ce téléphone</button></form>`;
+  <button class="btn primary" type="submit">Autoriser ce téléphone</button></form>${STANDALONE ? '' : `<div class="note warn">⚠️ Tu es dans le navigateur, pas dans l’appli. Mieux vaut d’abord installer rendo Scan sur l’écran d’accueil, l’ouvrir, puis scanner ce QR <b>depuis l’appli</b> : sinon l’icône te redemandera d’autoriser.</div>`}`;
   const n = document.getElementById('pn'); n.focus(); n.setSelectionRange(n.value.length, n.value.length);
   document.getElementById('pf').onsubmit = async e => {
     e.preventDefault(); loading('Appairage…');
@@ -182,7 +192,7 @@ function home() {
   history.replaceState(null, '', location.pathname);
   const i = info();
   app.innerHTML = `${top()}<div class="hero">${face(88)}<h1>Salut${i.session ? ' ' + esc(i.session) : ''} 👋</h1><p>Que veux-tu faire ?</p></div>
-  <div id="pend"></div><div class="tiles">
+  <div id="pend"></div>${STANDALONE ? '' : INSTALL.replace('margin-top:12px', 'margin-bottom:12px')}<div class="tiles">
     <button class="tile main" data-act="scan"><span class="ico">${I.scan}</span><div><b>Scanner une pièce</b><span>Fiche, vendu, réservée, en ligne</span></div></button>
     <button class="tile" data-act="pack"><span class="ico">${I.box}</span><div><b>Emballer un colis</b><span>Vérifie que c’est la bonne pièce</span></div></button>
     <button class="tile" data-act="videos"><span class="ico">${I.cam}</span><div><b>Vidéos preuves</b><span>Filme l’emballage et le dépôt</span></div></button>
@@ -204,6 +214,8 @@ async function scanner({title, continuous, onCode, extra}) {
   const video = el.querySelector('video'), canvas = document.createElement('canvas'), ctx = canvas.getContext('2d', {willReadFrequently: true});
   let last = '', lastAt = 0, busy = false, stopped = false;
   const fire = async text => {
+    const pc = pairCode(text);
+    if (pc) { closeScanner(); vibrate(40); return pairScreen(pc); }
     const sku = skuFrom(text);
     if (!sku) { toast('Ce QR n’est pas une étiquette rendo.', true); return; }
     if (sku === last && Date.now() - lastAt < 2500) return;
@@ -541,6 +553,7 @@ app.addEventListener('click', e => {
   if (b.dataset.inv) return invScan(b.dataset.inv);
   const a = b.dataset.act;
   if (a === 'scan') return scanner({title: 'Scanne l’étiquette de la pièce', onCode: openPiece}).then(c => c.onClose = null);
+  if (a === 'pairscan') return scanner({title: 'Scanne le QR affiché sur le PC', onCode: () => toast('Ce n’est pas le QR d’appairage : scanne celui affiché sur le PC.', true)}).then(c => c.onClose = null);
   if (a === 'pack') return packMode();
   if (a === 'inv') return invStart();
   if (a === 'stock') return stockScreen(false);

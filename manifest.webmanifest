@@ -1,0 +1,10 @@
+{
+  "name": "rendo Scan",
+  "short_name": "rendo Scan",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#1f0a39",
+  "theme_color": "#1f0a39",
+  "icons": [{"src": "icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any"}]
+}
