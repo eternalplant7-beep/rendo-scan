@@ -172,11 +172,16 @@ const skuFrom = text => { const t = String(text || '').trim(); const h = t.inclu
 
 /* ---------------- Écrans ---------------- */
 function notPaired(msg) {
-  app.innerHTML = `${top()}<div class="hero">${face(96)}<h1>Téléphone non autorisé</h1><p>${esc(msg || 'Seuls tes téléphones appairés peuvent ouvrir tes pièces.')}</p></div>
+  app.innerHTML = `${top()}<div class="hero">${face(96)}<h1>Téléphone non autorisé</h1><p>Seuls tes téléphones appairés peuvent ouvrir tes pièces.</p></div>${msg ? `<div class="note bad">${esc(msg)}</div>` : ''}
   <div class="card pad stack"><h2>Autoriser ce téléphone</h2><p class="muted">Sur le PC, ouvre rendo › <b>Réglages › Téléphones</b> › <b>Ajouter un téléphone</b>, puis scanne le QR qui s’affiche avec le bouton ci-dessous. 2 téléphones maximum par session.</p>
   <button class="btn primary" data-act="pairscan">${I.scan} Scanner le QR d’appairage</button></div>${STANDALONE ? '' : INSTALL}`;
 }
 function pairScreen(code) {
+  if (IOS && !STANDALONE) {
+    app.innerHTML = `${top()}<div class="hero">${face(96)}<h1>Presque !</h1><p>Sur iPhone, l’autorisation se fait dans l’appli, pas dans Safari.</p></div>
+    <div class="card pad"><h2>Fais comme ça</h2><p class="muted">1. Touche <b>Partager</b> › <b>Sur l’écran d’accueil</b> › <b>Ajouter</b> (si l’icône n’existe pas encore).<br>2. Ouvre <b>rendo Scan</b> depuis l’icône.<br>3. Touche <b>Scanner le QR d’appairage</b> et vise le même QR sur le PC.</p></div>`;
+    return;
+  }
   const ua = navigator.userAgent, guess = /iPhone/.test(ua) ? 'iPhone' : /Android/.test(ua) ? 'Android' : 'Téléphone';
   app.innerHTML = `${top()}<div class="hero">${face(96, '#D197FF', 'open')}<h1>Autoriser ce téléphone ?</h1><p>Il pourra ouvrir et modifier tes pièces en scannant les étiquettes.</p></div>
   <form class="card pad stack" id="pf"><label for="pn"><b>Nom du téléphone</b></label><input class="search" id="pn" maxlength="40" value="${esc(guess + ' de ')}" autocomplete="off">
