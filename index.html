@@ -123,6 +123,19 @@ p{margin:0 0 12px}
 .lbl .pages{flex:1;overflow:auto;padding:12px;display:grid;gap:12px;align-content:start;-webkit-overflow-scrolling:touch}
 .lbl canvas{width:100%;height:auto;background:#fff;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.35)}
 .lbl .foot{padding:12px 16px max(18px,env(safe-area-inset-bottom));background:var(--night)}
+.crow{display:flex;align-items:center;gap:12px;width:100%;padding:12px 14px;border:0;border-top:1px solid var(--line);background:#fff;color:var(--ink);text-align:left;cursor:pointer}
+.crow:first-of-type{border-top:0}
+.crow .sk{min-width:58px;height:44px;border-radius:12px;display:grid;place-items:center;background:var(--ink);color:#fff;font-weight:800;font-size:14px;padding:0 8px}
+.crow b{display:block;font-size:15px}.crow span{color:var(--muted);font-size:13px}
+.crow .ck{margin-left:auto;font-size:12px;font-weight:700;color:var(--muted);white-space:nowrap}
+.late{color:var(--bad)!important;font-weight:700}
+.steps{display:grid;gap:10px;margin-top:12px}
+.step{display:flex;align-items:center;gap:12px;padding:12px;border-radius:18px;background:var(--soft)}
+.step .n{width:34px;height:34px;flex:none;border-radius:50%;display:grid;place-items:center;font-weight:800;background:#fff;color:var(--v)}
+.step.done .n{background:var(--ok);color:#fff}
+.step div{flex:1}.step b{display:block;font-size:15px}.step span{color:var(--muted);font-size:13px}
+.step button{border:0;border-radius:14px;padding:10px 14px;font-weight:700;background:var(--v);color:#fff;white-space:nowrap}
+.step.done button{background:#fff;color:var(--ink)}
 .empty{padding:16px;text-align:center;color:var(--muted)}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
@@ -205,7 +218,7 @@ function home() {
   app.innerHTML = `${top()}<div class="hero">${face(88)}<h1>Salut${i.session ? ' ' + esc(i.session) : ''} 👋</h1><p>Que veux-tu faire ?</p></div>
   <div id="pend"></div>${STANDALONE ? '' : INSTALL.replace('margin-top:12px', 'margin-bottom:12px')}<div class="tiles">
     <button class="tile main" data-act="scan"><span class="ico">${I.scan}</span><div><b>Scanner une pièce</b><span>Fiche, vendu, réservée, en ligne</span></div></button>
-    <button class="tile" data-act="pack"><span class="ico">${I.box}</span><div><b>Emballer un colis</b><span>Vérifie que c’est la bonne pièce</span></div></button>
+    <button class="tile" data-act="colis"><span class="ico">${I.box}</span><div><b>Colis du jour</b><span>Emballer, bordereau, vidéos, dépôt</span></div></button>
     <button class="tile" data-act="videos"><span class="ico">${I.cam}</span><div><b>Vidéos preuves</b><span>Filme l’emballage et le dépôt</span></div></button>
     <button class="tile" data-act="inv"><span class="ico">${I.list}</span><div><b>Inventaire</b><span>Scanne un carton, vois ce qui manque</span></div></button>
     <button class="tile" data-act="stock"><span class="ico">${I.search}</span><div><b>Tout le stock</b><span>Chercher une pièce</span></div></button>
@@ -256,6 +269,68 @@ function pdfLib() {
     sc.onerror = () => { pdfP = null; ko(Error('pdf')); }; document.head.appendChild(sc);
   });
 }
+
+/* ---------------- Colis du jour ---------------- */
+const COLIS = API.replace('rendo-scan', 'rendo-colis');
+async function capi(a, body = {}) {
+  let r;
+  try { r = await fetch(COLIS, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({a, t: store.get(KEY), ...body})}); }
+  catch { throw Error('Pas de connexion. Vérifie Internet ou le Wi-Fi.'); }
+  const d = await r.json().catch(() => ({}));
+  if (r.status === 401) { store.del(KEY); store.del(INFO); }
+  if (!r.ok) throw Object.assign(Error(d.error || 'Erreur, réessaie.'), {status: r.status});
+  return d;
+}
+let colis = [], colisCur = null;
+const shipText = x => { if (!x.shipBy) return ''; const d = new Date(x.shipBy); if (isNaN(d)) return ''; const days = Math.ceil((d - Date.now()) / 86400000);
+  return days < 0 ? '<span class="late">⏰ délai dépassé</span>' : days === 0 ? '<span class="late">⏰ à envoyer aujourd’hui</span>' : days === 1 ? '<span class="late">⏰ avant demain</span>' : `⏰ ${days} jours`; };
+const crow = x => `<button class="crow" data-colis="${esc(x.id)}"><span class="sk">${esc(x.sku || '—')}</span><div><b>${esc(x.title)}${x.size ? ' · ' + esc(x.size) : ''}</b><span>Vendue le ${dateFr(x.date)}${x.location ? ' · 📍 ' + esc(x.location) : ''} ${shipText(x)}</span></div>
+  <span class="ck">${x.prepared ? (x.dropVideo ? '📮✓' : '📮') : (x.packVideo ? '🎥✓ ' : '🎥 ') + (x.label ? '📄✓' : '📄…')}</span></button>`;
+async function colisLoad() { const d = await capi('list'); colis = d.sales || []; return colis; }
+async function colisScreen() {
+  loading('Colis du jour…');
+  try { await colisLoad(); } catch (e) { if (e.status === 401) return notPaired(); toast(e.message, true); return home(); }
+  const pack = colis.filter(x => !x.prepared), drop = colis.filter(x => x.prepared);
+  app.innerHTML = `${top('home')}<h1>Colis du jour</h1><p style="color:#cdbbe8">${pack.length} à emballer · ${drop.length} à déposer</p>
+    ${colis.length ? `<div class="stack" style="margin:14px 0"><button class="btn primary" data-act="colis-scan">${I.scan} Scanner la pièce à envoyer</button></div>` : ''}
+    ${pack.length ? `<div class="sec" style="color:#fff">📦 À emballer</div><div class="card">${pack.map(crow).join('')}</div>` : ''}
+    ${drop.length ? `<div class="sec" style="color:#fff">📮 À déposer</div><div class="card">${drop.map(crow).join('')}</div>` : ''}
+    ${colis.length ? '' : `<div class="hero">${face(80)}<h1>Rien à envoyer 🎉</h1><p>Toutes tes ventes sont parties.</p></div>`}`;
+}
+async function colisMatch(sku, wantId) {
+  if (!colis.length) { try { await colisLoad(); } catch (e) { return toast(e.message, true); } }
+  const hit = colis.find(x => x.sku === sku);
+  if (hit && (!wantId || hit.id === wantId)) { vibrate([30, 40, 30]); return colisStep(hit.id, true); }
+  vibrate(200);
+  let title = '', size = '';
+  try { const d = await api('piece', {sku}); title = d.piece.title; size = d.piece.size; } catch (e) { if (e.status === 403) return colisBad(sku, e.message, []); }
+  const want = wantId ? colis.filter(x => x.id === wantId) : colis.filter(x => title && x.title.trim().toLowerCase() === title.trim().toLowerCase());
+  colisBad(sku, hit ? `${sku} est aussi à envoyer, mais ce n’est pas la pièce de cette vente.` : `${sku}${title ? ' (' + title + (size ? ' · ' + size : '') + ')' : ''} n’est pas une pièce à envoyer.`, want);
+}
+function colisBad(sku, msg, want) {
+  app.innerHTML = `${top('colis')}<div class="hero">${face(80, '#ff8fa3', 'open')}<h1>❌ Pas la bonne pièce</h1><p>${esc(msg)}</p></div>
+    ${want.length ? `<div class="sec" style="color:#fff">Prends plutôt :</div><div class="card">${want.map(crow).join('')}</div>` : ''}
+    <div class="stack" style="margin-top:14px"><button class="btn primary" data-act="colis-scan">${I.scan} Rescanner</button><button class="btn ghost" data-go="colis">Retour à la liste</button></div>`;
+}
+function colisStep(id, verified) {
+  const x = colis.find(c => c.id === id); if (!x) return colisScreen();
+  colisCur = {id, verified: verified || (colisCur?.id === id && colisCur.verified)};
+  const step = (n, done, title, sub, btn) => `<div class="step${done ? ' done' : ''}"><span class="n">${done ? '✓' : n}</span><div><b>${title}</b><span>${sub}</span></div>${btn}</div>`;
+  const lbl = esc((x.sku || 'Vente') + ' · ' + x.title);
+  app.innerHTML = `${top('colis')}<div class="card pad" id="colis-step">
+    <div style="display:flex;gap:12px;align-items:center"><span class="sku" style="position:static">${esc(x.sku || '—')}</span><div><h2 style="margin:0">${esc(x.title)}</h2><span class="muted">${x.size ? 'Taille ' + esc(x.size) + ' · ' : ''}${eur(x.amount)}${x.buyer ? ' · ' + esc(x.buyer) : ''}</span></div></div>
+    ${x.location ? `<div class="note warn" style="margin-bottom:0">📍 Rangée : ${esc(x.location)}</div>` : ''}
+    ${colisCur.verified ? '<div class="note ok">✅ Bonne pièce, c’est bien celle de la vente</div>' : `<button class="btn soft" style="margin-top:10px" data-act="colis-verify">${I.scan} Scanner pour vérifier la pièce</button>`}
+    <div class="steps">
+      ${step(1, x.packVideo, '🎥 Filmer l’emballage', x.packVideo ? 'Vidéo envoyée' : 'Preuve en cas de litige', `<button data-film="pack" data-sale="${esc(x.id)}" data-label="${lbl}">${x.packVideo ? 'Refaire' : 'Filmer'}</button>`)}
+      ${step(2, x.label, '📄 Bordereau', x.label ? 'Disponible' : 'Pas encore reçu (mail Vinted)', `<button data-bord="${esc(x.id)}" data-label="${esc(x.sku)}">Voir</button>`)}
+      ${step(3, x.prepared, '📦 Colis prêt', x.prepared ? 'Emballé' : 'Une fois le colis fermé', x.prepared ? '' : `<button data-act="colis-packed">Prêt</button>`)}
+      ${step(4, x.dropVideo, '📮 Filmer le dépôt', 'Au point relais', `<button data-film="drop" data-sale="${esc(x.id)}" data-label="${lbl}">${x.dropVideo ? 'Refaire' : 'Filmer'}</button>`)}
+      ${step(5, false, '✅ Colis déposé', 'Marque la vente comme envoyée', `<button data-act="colis-shipped">Déposé</button>`)}
+    </div></div>
+    <button class="btn ghost" style="margin-top:14px" data-go="colis">Retour à la liste</button>`;
+}
+async function colisRefresh() { if (!colisCur) return; try { await colisLoad(); } catch {} colisStep(colisCur.id, colisCur.verified); }
 
 /* ---------------- Scanner ---------------- */
 let cam = null;
@@ -582,6 +657,7 @@ function closeRecorder() {
   if (recState.url) URL.revokeObjectURL(recState.url);
   recState.el.remove(); recState = null;
   if (document.getElementById('vlist')) videosScreen();
+  if (document.getElementById('colis-step')) colisRefresh();
 }
 const vchip = (x, kind) => { const st = x[kind], lbl = kind === 'pack' ? '📦 Emballage' : '📮 Dépôt';
   const t = st === 'delivered' ? `${lbl} ✓ Drive` : st === 'uploaded' ? `${lbl} ✓` : st === 'uploading' ? `${lbl} · envoi…` : `${lbl} · filmer`;
@@ -600,10 +676,12 @@ async function videosScreen() {
 
 /* ---------------- Navigation ---------------- */
 app.addEventListener('click', e => {
-  const b = e.target.closest('[data-act],[data-go],[data-pick],[data-open],[data-inv],[data-film],[data-bord]'); if (!b) return;
+  const b = e.target.closest('[data-act],[data-go],[data-pick],[data-open],[data-inv],[data-film],[data-bord],[data-colis]'); if (!b) return;
+  if (b.dataset.colis) return colisStep(b.dataset.colis, false);
   if (b.dataset.bord) return showLabel(b.dataset.bord, b.dataset.label);
   if (b.dataset.film) return recorder({saleId: b.dataset.sale, kind: b.dataset.film, label: b.dataset.label});
   if (b.dataset.go === 'home') return home();
+  if (b.dataset.go === 'colis') { colisCur = null; return colisScreen(); }
   if (b.dataset.go === 'piece') return renderPiece();
   if (b.dataset.go === 'sell') return sellScreen();
   if (b.dataset.pick) { const all = [cur.piece, ...cur.siblings]; pick = all.find(o => o.id === b.dataset.pick) || pick; return sellScreen(); }
@@ -613,6 +691,11 @@ app.addEventListener('click', e => {
   if (a === 'scan') return scanner({title: 'Scanne l’étiquette de la pièce', onCode: openPiece}).then(c => c.onClose = null);
   if (a === 'pairscan') return scanner({title: 'Scanne le QR affiché sur le PC', onCode: () => toast('Ce n’est pas le QR d’appairage : scanne celui affiché sur le PC.', true)}).then(c => c.onClose = null);
   if (a === 'pack') return packMode();
+  if (a === 'colis') return colisScreen();
+  if (a === 'colis-scan') return scanner({title: 'Scanne la pièce à envoyer', onCode: sku => colisMatch(sku)}).then(c => c.onClose = null);
+  if (a === 'colis-verify') { const id = colisCur?.id; return scanner({title: 'Scanne l’étiquette de la pièce', onCode: sku => colisMatch(sku, id)}).then(c => c.onClose = null); }
+  if (a === 'colis-packed') { b.disabled = true; return api('packed', {saleId: colisCur.id}).then(() => { vibrate(40); toast('Colis prêt 📦'); colisRefresh(); }).catch(err => { b.disabled = false; toast(err.message, true); }); }
+  if (a === 'colis-shipped') { b.disabled = true; return capi('shipped', {saleId: colisCur.id}).then(() => { vibrate([40, 60, 40]); toast('Colis envoyé ✅'); colisCur = null; colisScreen(); }).catch(err => { b.disabled = false; toast(err.message, true); }); }
   if (a === 'inv') return invStart();
   if (a === 'stock') return stockScreen(false);
   if (a === 'videos') return videosScreen();
