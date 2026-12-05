@@ -136,6 +136,11 @@ p{margin:0 0 12px}
 .step div{flex:1}.step b{display:block;font-size:15px}.step span{color:var(--muted);font-size:13px}
 .step button{border:0;border-radius:14px;padding:10px 14px;font-weight:700;background:var(--v);color:#fff;white-space:nowrap}
 .step.done button{background:#fff;color:var(--ink)}
+.sw{display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--line)}.sw:first-of-type{border-top:0}
+.sw div{flex:1}.sw b{display:block;font-size:15px}.sw span{color:var(--muted);font-size:13px}
+.sw input{appearance:none;-webkit-appearance:none;width:52px;height:32px;border-radius:999px;background:#d9d2e6;position:relative;transition:.2s;flex:none;margin:0}
+.sw input::after{content:'';position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:50%;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.2);transition:.2s}
+.sw input:checked{background:var(--v)}.sw input:checked::after{left:23px}
 .empty{padding:16px;text-align:center;color:var(--muted)}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
@@ -222,6 +227,7 @@ function home() {
     <button class="tile" data-act="videos"><span class="ico">${I.cam}</span><div><b>Vidéos preuves</b><span>Filme l’emballage et le dépôt</span></div></button>
     <button class="tile" data-act="inv"><span class="ico">${I.list}</span><div><b>Inventaire</b><span>Scanne un carton, vois ce qui manque</span></div></button>
     <button class="tile" data-act="stock"><span class="ico">${I.search}</span><div><b>Tout le stock</b><span>Chercher une pièce</span></div></button>
+    <button class="tile" data-act="notif"><span class="ico">🔔</span><div><b>Notifications</b><span>Ventes, délais, bordereaux, récap</span></div></button>
   </div>`;
   void showPending();
 }
@@ -282,7 +288,7 @@ async function capi(a, body = {}) {
   return d;
 }
 let colis = [], colisCur = null;
-const shipText = x => { if (!x.shipBy) return ''; const d = new Date(x.shipBy); if (isNaN(d)) return ''; const days = Math.ceil((d - Date.now()) / 86400000);
+const shipText = x => { if (!x.shipBy) return ''; const m = /(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\D+(\d{1,2})\s*h\s*(\d{2})?)?/.exec(x.shipBy); const d = m ? new Date(+m[3], +m[2] - 1, +m[1], +(m[4] ?? 23), +(m[5] ?? 59)) : new Date(x.shipBy); if (isNaN(d)) return ''; const days = Math.ceil((d - Date.now()) / 86400000);
   return days < 0 ? '<span class="late">⏰ délai dépassé</span>' : days === 0 ? '<span class="late">⏰ à envoyer aujourd’hui</span>' : days === 1 ? '<span class="late">⏰ avant demain</span>' : `⏰ ${days} jours`; };
 const crow = x => `<button class="crow" data-colis="${esc(x.id)}"><span class="sk">${esc(x.sku || '—')}</span><div><b>${esc(x.title)}${x.size ? ' · ' + esc(x.size) : ''}</b><span>Vendue le ${dateFr(x.date)}${x.location ? ' · 📍 ' + esc(x.location) : ''} ${shipText(x)}</span></div>
   <span class="ck">${x.prepared ? (x.dropVideo ? '📮✓' : '📮') : (x.packVideo ? '🎥✓ ' : '🎥 ') + (x.label ? '📄✓' : '📄…')}</span></button>`;
@@ -331,6 +337,54 @@ function colisStep(id, verified) {
     <button class="btn ghost" style="margin-top:14px" data-go="colis">Retour à la liste</button>`;
 }
 async function colisRefresh() { if (!colisCur) return; try { await colisLoad(); } catch {} colisStep(colisCur.id, colisCur.verified); }
+
+/* ---------------- Notifications ---------------- */
+const PUSH = API.replace('rendo-scan', 'rendo-push');
+const NTYPES = [['sale', '🛍️ Nouvelle vente', 'Dès que rendo voit une vente'], ['deadline', '⏰ Délai d’envoi', 'Quand un colis doit partir dans moins de 24 h'], ['label', '📄 Bordereau prêt', 'Quand le bordereau arrive'], ['recap', '🌅 Récap du matin', 'Vers 8 h 30, s’il y a des colis']];
+async function papi(a, body = {}) {
+  let r;
+  try { r = await fetch(PUSH, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({a, t: store.get(KEY), ...body})}); }
+  catch { throw Error('Pas de connexion. Vérifie Internet ou le Wi-Fi.'); }
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(Error(d.error || 'Erreur, réessaie.'), {status: r.status});
+  return d;
+}
+const swReg = () => 'serviceWorker' in navigator ? navigator.serviceWorker.register('sw.js').catch(() => null) : Promise.resolve(null);
+const b64u = s => { const p = '='.repeat((4 - s.length % 4) % 4), b = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(b, c => c.charCodeAt(0)); };
+async function notifScreen() {
+  const head = `${top('home')}<div class="hero">${face(80)}<h1>Notifications</h1><p>Sois prévenu sur ce téléphone.</p></div>`;
+  const ok = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  if (!ok || (IOS && !STANDALONE)) {
+    app.innerHTML = head + `<div class="card pad"><h2>Pas disponible ici</h2><p class="muted">${IOS && !STANDALONE ? 'Sur iPhone, les notifications marchent seulement depuis l’icône rendo Scan de l’écran d’accueil.' : 'Ce navigateur ne gère pas les notifications. Mets iOS à jour (16.4 minimum) et ouvre rendo Scan depuis l’icône.'}</p></div>`;
+    return;
+  }
+  loading('Notifications…');
+  const reg = await swReg(); const sub = reg ? await reg.pushManager.getSubscription().catch(() => null) : null;
+  let st = {on: false, prefs: {sale: true, deadline: true, label: true, recap: true}};
+  if (sub && Notification.permission === 'granted') { try { st = await papi('status', {endpoint: sub.endpoint}); } catch {} }
+  const denied = Notification.permission === 'denied';
+  app.innerHTML = head + `<div class="card pad">
+    ${st.on ? '<div class="note ok" style="margin-top:0">🔔 Activées sur ce téléphone</div>' : denied ? '<div class="note bad" style="margin-top:0">Notifications bloquées. Va dans Réglages iPhone › Notifications › rendo Scan › Autoriser, puis reviens ici.</div>' : ''}
+    ${NTYPES.map(([k, t, d]) => `<label class="sw"><div><b>${t}</b><span>${d}</span></div><input type="checkbox" data-np="${k}" ${st.prefs[k] !== false ? 'checked' : ''}></label>`).join('')}
+    <div class="stack" style="margin-top:12px">${st.on ? `<button class="btn primary" data-act="notif-test">Envoyer une notification de test</button><button class="btn soft" data-act="notif-off">Couper sur ce téléphone</button>` : `<button class="btn primary" data-act="notif-on" ${denied ? 'disabled' : ''}>🔔 Activer les notifications</button>`}</div></div>`;
+  app.querySelectorAll('[data-np]').forEach(i => i.onchange = async () => { if (!st.on) return; try { st.prefs = (await papi('prefs', {endpoint: sub.endpoint, prefs: notifPrefs()})).prefs; toast('Enregistré'); } catch (e) { toast(e.message, true); } });
+}
+const notifPrefs = () => Object.fromEntries([...app.querySelectorAll('[data-np]')].map(i => [i.dataset.np, i.checked]));
+async function notifOn(b) {
+  b.disabled = true;
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') { toast('Autorisation refusée.', true); return notifScreen(); }
+    const reg = await swReg(); if (!reg) throw Error('Impossible d’activer ici.');
+    await navigator.serviceWorker.ready;
+    const {key} = await papi('key');
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: b64u(key)});
+    await papi('subscribe', {sub: sub.toJSON(), prefs: notifPrefs()});
+    vibrate(40); toast('Notifications activées 🔔'); notifScreen();
+    papi('test', {endpoint: sub.endpoint}).catch(() => {});
+  } catch (e) { b.disabled = false; toast(e.message || 'Activation impossible.', true); }
+}
 
 /* ---------------- Scanner ---------------- */
 let cam = null;
@@ -692,6 +746,10 @@ app.addEventListener('click', e => {
   if (a === 'pairscan') return scanner({title: 'Scanne le QR affiché sur le PC', onCode: () => toast('Ce n’est pas le QR d’appairage : scanne celui affiché sur le PC.', true)}).then(c => c.onClose = null);
   if (a === 'pack') return packMode();
   if (a === 'colis') return colisScreen();
+  if (a === 'notif') return notifScreen();
+  if (a === 'notif-on') return notifOn(b);
+  if (a === 'notif-test') { b.disabled = true; return navigator.serviceWorker.ready.then(r => r.pushManager.getSubscription()).then(sub => papi('test', {endpoint: sub.endpoint})).then(() => toast('Envoyée : regarde tes notifications')).catch(e => toast(e.message, true)).finally(() => b.disabled = false); }
+  if (a === 'notif-off') return navigator.serviceWorker.ready.then(r => r.pushManager.getSubscription()).then(async sub => { if (sub) { await papi('off', {endpoint: sub.endpoint}).catch(() => {}); await sub.unsubscribe(); } toast('Notifications coupées'); notifScreen(); });
   if (a === 'colis-scan') return scanner({title: 'Scanne la pièce à envoyer', onCode: sku => colisMatch(sku)}).then(c => c.onClose = null);
   if (a === 'colis-verify') { const id = colisCur?.id; return scanner({title: 'Scanne l’étiquette de la pièce', onCode: sku => colisMatch(sku, id)}).then(c => c.onClose = null); }
   if (a === 'colis-packed') { b.disabled = true; return api('packed', {saleId: colisCur.id}).then(() => { vibrate(40); toast('Colis prêt 📦'); colisRefresh(); }).catch(err => { b.disabled = false; toast(err.message, true); }); }
@@ -715,6 +773,8 @@ async function start() {
   const pm = /^pair=([a-f0-9]{64})$/.exec(h);
   if (pm) return pairScreen(pm[1]);
   if (!store.get(KEY)) return notPaired();
+  swReg();
+  if (h === 'colis') { history.replaceState(null, '', location.pathname); return colisScreen(); }
   const sku = skuFrom(h);
   if (sku) return openPiece(sku);
   try { const me = await api('me'); store.set(INFO, JSON.stringify({session: me.session, letter: me.letter})); home(); if ((await qAll()).length) resendAll(); }
