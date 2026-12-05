@@ -117,6 +117,12 @@ p{margin:0 0 12px}
 .rec .hint{font-size:14px;opacity:.85;text-align:center}
 .rec video.review{object-fit:contain;background:#000}
 .progress{width:100%;height:10px;border-radius:999px;background:rgba(255,255,255,.2);overflow:hidden}.progress i{display:block;height:100%;width:0;background:var(--lilac);transition:width .3s}
+.lbl{position:fixed;inset:0;z-index:45;background:#2b2236;display:flex;flex-direction:column}
+.lbl .bar{display:flex;align-items:center;gap:10px;padding:max(14px,env(safe-area-inset-top)) 16px 12px;background:var(--night)}
+.lbl .bar b{font-size:17px}
+.lbl .pages{flex:1;overflow:auto;padding:12px;display:grid;gap:12px;align-content:start;-webkit-overflow-scrolling:touch}
+.lbl canvas{width:100%;height:auto;background:#fff;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+.lbl .foot{padding:12px 16px max(18px,env(safe-area-inset-bottom));background:var(--night)}
 .empty{padding:16px;text-align:center;color:var(--muted)}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
@@ -207,6 +213,50 @@ function home() {
   void showPending();
 }
 
+/* ---------------- Bordereau d'une vente ---------------- */
+async function showLabel(saleId, title) {
+  toast('Ouverture du bordereau…');
+  let d;
+  try {
+    const r = await fetch(API.replace('rendo-scan', 'rendo-label'), {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({t: store.get(KEY), saleId})});
+    d = await r.json().catch(() => ({}));
+    if (r.status === 401) { store.del(KEY); store.del(INFO); return notPaired(); }
+    if (!r.ok) throw Error(d.error || 'Erreur, réessaie.');
+  } catch (e) { return toast(e.message === 'Failed to fetch' ? 'Pas de connexion. Vérifie Internet ou le Wi-Fi.' : e.message, true); }
+  if (!d.pdf) return toast('Bordereau pas encore reçu : il arrive dès que rendo lit le mail Vinted sur le PC.', true);
+  const bin = atob(d.pdf), bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const file = new File([bytes], d.name || 'bordereau.pdf', {type: 'application/pdf'}), url = URL.createObjectURL(file);
+  const el = document.createElement('div'); el.className = 'lbl';
+  const canShare = !!(navigator.canShare && navigator.canShare({files: [file]}));
+  el.innerHTML = `<div class="bar"><button class="back" aria-label="Fermer">${I.x}</button><b>Bordereau${title ? ' · ' + esc(title) : ''}</b></div>
+    <div class="pages"><div class="load"><div><div class="spin"></div>Affichage…</div></div></div>
+    <div class="foot">${canShare ? `<button class="btn primary" data-share>🖨️ Imprimer / Partager</button>` : `<a class="btn primary" href="${url}" download="${esc(file.name)}" style="text-decoration:none">⬇️ Télécharger le PDF</a>`}</div>`;
+  document.body.appendChild(el);
+  el.querySelector('.back').onclick = () => { el.remove(); URL.revokeObjectURL(url); };
+  el.querySelector('[data-share]')?.addEventListener('click', () => navigator.share({files: [file], title: 'Bordereau'}).catch(() => {}));
+  document.getElementById('toast').className = 'toast';
+  const box = el.querySelector('.pages');
+  try {
+    const lib = await pdfLib();
+    const doc = await lib.getDocument({data: bytes.slice()}).promise;
+    box.innerHTML = '';
+    for (let n = 1; n <= Math.min(doc.numPages, 6); n++) {
+      const page = await doc.getPage(n), base = page.getViewport({scale: 1});
+      const vp = page.getViewport({scale: Math.min(4, (box.clientWidth - 24) * (window.devicePixelRatio || 2) / base.width)});
+      const c = document.createElement('canvas'); c.width = vp.width; c.height = vp.height; box.appendChild(c);
+      await page.render({canvasContext: c.getContext('2d'), viewport: vp}).promise;
+    }
+  } catch { box.innerHTML = `<p class="note warn">Aperçu impossible ici : utilise le bouton en bas pour l’ouvrir.</p>`; }
+}
+let pdfP;
+function pdfLib() {
+  return pdfP ??= new Promise((ok, ko) => {
+    const sc = document.createElement('script'); sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+    sc.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'; ok(window.pdfjsLib); };
+    sc.onerror = () => { pdfP = null; ko(Error('pdf')); }; document.head.appendChild(sc);
+  });
+}
+
 /* ---------------- Scanner ---------------- */
 let cam = null;
 async function scanner({title, continuous, onCode, extra}) {
@@ -274,7 +324,8 @@ function renderPiece(flash) {
     <h1>${esc(p.title)}</h1><p class="muted">${[p.size && 'Taille ' + esc(p.size), esc(p.color), p.location && '📍 ' + esc(p.location)].filter(Boolean).join(' · ') || esc(p.order)}</p>
     ${flash ? `<div class="note ok">${esc(flash)}</div>` : ''}
     ${sold && p.sale ? `<div class="note ok">Vendue ${eur(p.sale.amount)} le ${dateFr(p.sale.date)}${p.sale.preparedAt ? ' · colis prêt' : ''}</div>
-      <div class="row" style="margin-bottom:6px"><button class="btn primary" data-film="pack" data-sale="${esc(p.sale.id)}" data-label="${esc(p.sku + ' · ' + p.title)}">🎥 Emballage</button><button class="btn soft" data-film="drop" data-sale="${esc(p.sale.id)}" data-label="${esc(p.sku + ' · ' + p.title)}">📮 Dépôt</button></div>` : ''}
+      <div class="row" style="margin-bottom:6px"><button class="btn primary" data-film="pack" data-sale="${esc(p.sale.id)}" data-label="${esc(p.sku + ' · ' + p.title)}">🎥 Emballage</button><button class="btn soft" data-film="drop" data-sale="${esc(p.sale.id)}" data-label="${esc(p.sku + ' · ' + p.title)}">📮 Dépôt</button></div>
+      <button class="btn soft" style="margin-bottom:6px" data-bord="${esc(p.sale.id)}" data-label="${esc(p.sku)}">📄 Voir le bordereau</button>` : ''}
     ${!inStock && !sold ? `<div class="note warn">Pièce pas encore contrôlée : termine le contrôle du colis sur le PC.</div>` : ''}
     <div class="facts"><div><small>Prix prévu</small><b>${p.sell ? eur(p.sell) : '—'}</b></div><div><small>Coût</small><b>${eur(p.buy)}</b></div></div>
     </div>
@@ -344,6 +395,7 @@ function renderPack(d) {
       <h1>${esc(p.title)}</h1><p class="muted">${[p.size && 'Taille ' + esc(p.size), esc(p.color)].filter(Boolean).join(' · ')}</p>
       <p>Vendue <b>${eur(d.sale.amount)}</b> le ${dateFr(d.sale.date)}${d.sale.buyer ? ' à <b>' + esc(d.sale.buyer) + '</b>' : ''}.</p>
       <div class="stack"><button class="btn primary" data-film="pack" data-sale="${esc(d.sale.id)}" data-label="${esc(p.sku + ' · ' + p.title)}">🎥 Filmer l’emballage</button>
+      <button class="btn soft" data-bord="${esc(d.sale.id)}" data-label="${esc(p.sku)}">📄 Voir le bordereau</button>
       ${done ? '<div class="note ok">Colis déjà marqué prêt.</div>' : `<button class="btn soft" data-act="packed" data-sale="${esc(d.sale.id)}">📦 Colis prêt (sans vidéo)</button>`}</div></div></div>
       <div class="stack" style="margin-top:14px"><button class="btn ghost" data-act="pack">Emballer un autre colis</button></div>`;
   } else {
@@ -548,7 +600,8 @@ async function videosScreen() {
 
 /* ---------------- Navigation ---------------- */
 app.addEventListener('click', e => {
-  const b = e.target.closest('[data-act],[data-go],[data-pick],[data-open],[data-inv],[data-film]'); if (!b) return;
+  const b = e.target.closest('[data-act],[data-go],[data-pick],[data-open],[data-inv],[data-film],[data-bord]'); if (!b) return;
+  if (b.dataset.bord) return showLabel(b.dataset.bord, b.dataset.label);
   if (b.dataset.film) return recorder({saleId: b.dataset.sale, kind: b.dataset.film, label: b.dataset.label});
   if (b.dataset.go === 'home') return home();
   if (b.dataset.go === 'piece') return renderPiece();
