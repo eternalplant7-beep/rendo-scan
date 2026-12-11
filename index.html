@@ -479,9 +479,9 @@ function renderPiece(flash) {
       <button class="btn primary" data-act="sell">€ Vendu</button>
       <div class="row"><button class="btn soft ${p.status === 'reserved' ? 'on' : ''}" data-act="reserve">${p.status === 'reserved' ? 'Plus réservée' : 'Réservée'}</button>
       <button class="btn soft ${p.status === 'listed' ? 'on' : ''}" data-act="online">${p.status === 'listed' ? 'Retirer de la vente' : 'Mettre en ligne'}</button></div></div>` : ''}
-  </div>${inStock ? `<div class="card pad" id="annonce" style="margin-top:14px"><h2>📝 Annonce Vinted</h2><p class="muted">Chargement…</p></div>` : ''}
+  </div>${!sold ? `<div class="card pad" id="annonce" style="margin-top:14px"><h2>📝 Annonce Vinted</h2><p class="muted">Chargement…</p></div>` : ''}
   <div class="stack" style="margin-top:14px"><button class="btn ghost" data-act="scan">Scanner une autre pièce</button></div>`;
-  if (inStock) void loadListing(p);
+  if (!sold) void loadListing(p);
 }
 /* ---------------- Annonce Vinted écrite par Claude ---------------- */
 let curListing = null;
