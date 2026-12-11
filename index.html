@@ -146,6 +146,7 @@ p{margin:0 0 12px}
 .acc:first-of-type{border-top:0}.acc .lt{width:44px;height:44px;border-radius:14px;display:grid;place-items:center;background:var(--soft);color:var(--v);font-weight:800;font-size:18px}
 .acc.on .lt{background:var(--v);color:#fff}.acc b{display:block}.acc span{color:var(--muted);font-size:13px}.acc .rm{margin-left:auto;border:0;background:none;color:var(--muted);font-size:13px;padding:6px}
 .vhide{border:0;background:none;color:var(--muted);font-size:12px;font-weight:700;padding:6px 0 0;cursor:pointer}
+.lst{background:var(--soft);border-radius:14px;padding:10px 12px;margin:8px 0}.lst small{display:block;color:var(--muted);font-size:12px;font-weight:700;margin-bottom:2px}.lst p{margin:0;font-size:14px;line-height:1.45}
 .empty{padding:16px;text-align:center;color:var(--muted)}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
@@ -478,7 +479,26 @@ function renderPiece(flash) {
       <button class="btn primary" data-act="sell">€ Vendu</button>
       <div class="row"><button class="btn soft ${p.status === 'reserved' ? 'on' : ''}" data-act="reserve">${p.status === 'reserved' ? 'Plus réservée' : 'Réservée'}</button>
       <button class="btn soft ${p.status === 'listed' ? 'on' : ''}" data-act="online">${p.status === 'listed' ? 'Retirer de la vente' : 'Mettre en ligne'}</button></div></div>` : ''}
-  </div><div class="stack" style="margin-top:14px"><button class="btn ghost" data-act="scan">Scanner une autre pièce</button></div>`;
+  </div>${inStock ? `<div class="card pad" id="annonce" style="margin-top:14px"><h2>📝 Annonce Vinted</h2><p class="muted">Chargement…</p></div>` : ''}
+  <div class="stack" style="margin-top:14px"><button class="btn ghost" data-act="scan">Scanner une autre pièce</button></div>`;
+  if (inStock) void loadListing(p);
+}
+/* ---------------- Annonce Vinted écrite par Claude ---------------- */
+let curListing = null;
+const claudeAsk = p => `Annonce Vinted ${p.sku}`;
+async function loadListing(p) {
+  const box = document.getElementById('annonce'); if (!box) return;
+  let l = null; try { l = (await capi('listing', {sku: p.sku})).listing; } catch {}
+  curListing = l;
+  const ask = `<a class="btn ${l ? 'soft' : 'primary'}" style="text-decoration:none" href="https://claude.ai/new?q=${encodeURIComponent(claudeAsk(p))}" target="_blank" rel="noopener">✨ ${l ? 'Nouvelle annonce avec Claude' : 'Demander l’annonce à Claude'}</a>`;
+  box.innerHTML = l ? `<h2>📝 Annonce Vinted</h2>
+    <div class="lst"><small>Titre</small><b>${esc(l.title)}</b></div>
+    <div class="lst"><small>Description</small><p>${esc(l.description).replace(/\n/g, '<br>')}</p></div>
+    ${l.price_cents ? `<div class="lst"><small>Prix conseillé</small><b>${eur(l.price_cents)}</b></div>` : ''}
+    <div class="row"><button class="btn primary" data-copy="title">Copier le titre</button><button class="btn primary" data-copy="description">Copier la description</button></div>
+    <div class="stack" style="margin-top:8px">${p.status !== 'listed' ? '<button class="btn soft" data-act="online">✅ C’est en ligne sur Vinted</button>' : ''}${ask}</div>`
+    : `<h2>📝 Annonce Vinted</h2><p class="muted">Claude écrit le titre et la description dans ton style, jamais les mêmes. Ouvre Claude, envoie le message (avec une photo si tu veux), puis reviens ici : l’annonce s’affiche sur cette fiche.</p>
+    <div class="stack">${ask}<button class="btn ghost" data-act="relisting">Actualiser</button></div>`;
 }
 async function setStatus(to) {
   const p = cur.piece;
@@ -764,7 +784,8 @@ async function vskips() { try { return new Set((await capi('vskips')).ids || [])
 
 /* ---------------- Navigation ---------------- */
 app.addEventListener('click', e => {
-  const b = e.target.closest('[data-acctrm],[data-acct],[data-vhide],[data-act],[data-go],[data-pick],[data-open],[data-inv],[data-film],[data-bord],[data-colis]'); if (!b) return;
+  const b = e.target.closest('[data-copy],[data-acctrm],[data-acct],[data-vhide],[data-act],[data-go],[data-pick],[data-open],[data-inv],[data-film],[data-bord],[data-colis]'); if (!b) return;
+  if (b.dataset.copy) { const t = curListing?.[b.dataset.copy] || ''; return (navigator.clipboard?.writeText(t) || Promise.reject()).then(() => { vibrate(30); toast(b.dataset.copy === 'title' ? 'Titre copié ✅' : 'Description copiée ✅'); }).catch(() => toast('Copie impossible : appuie longuement sur le texte.', true)); }
   if (b.dataset.acctrm) { const x = accounts()[+b.dataset.acctrm]; if (x && confirm(`Retirer la session ${x.session || ''} · ${x.letter || ''} de ce téléphone ?`)) { dropToken(x.t); toast('Session retirée'); } return accounts().length ? acctScreen() : notPaired(); }
   if (b.dataset.acct) { const x = accounts()[+b.dataset.acct]; if (x) { useAccount(x); vibrate(30); toast(`Session ${x.session || ''} · ${x.letter || ''}`); } return start(); }
   if (b.dataset.vhide) { b.disabled = true; return capi('vskip', {ids: [b.dataset.vhide]}).then(() => videosScreen()).catch(err => { b.disabled = false; toast(err.message, true); }); }
@@ -782,6 +803,7 @@ app.addEventListener('click', e => {
   if (a === 'scan') return scanner({title: 'Scanne l’étiquette de la pièce', onCode: openPiece}).then(c => c.onClose = null);
   if (a === 'pairscan') return scanner({title: 'Scanne le QR affiché sur le PC', onCode: () => toast('Ce n’est pas le QR d’appairage : scanne celui affiché sur le PC.', true)}).then(c => c.onClose = null);
   if (a === 'acct') return acctScreen();
+  if (a === 'relisting') return loadListing(cur.piece);
   if (a === 'vhideall') { if (!vTodo.length || !confirm(`Masquer ${vTodo.length} vente${vTodo.length > 1 ? 's' : ''} de la liste ? (tu pourras les réafficher)`)) return; b.disabled = true; return capi('vskip', {ids: vTodo}).then(() => { toast('Ventes masquées'); videosScreen(); }).catch(err => { b.disabled = false; toast(err.message, true); }); }
   if (a === 'vshow') { b.disabled = true; return capi('vskips').then(d => d.ids.length ? capi('vunskip', {ids: d.ids}) : null).then(() => videosScreen()).catch(err => { b.disabled = false; toast(err.message, true); }); }
   if (a === 'pack') return packMode();
@@ -821,6 +843,7 @@ async function start() {
   catch (e) { if (e.status === 401) notPaired(); else { toast(e.message, true); home(); } }
 }
 window.addEventListener('hashchange', start);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && document.getElementById('annonce') && cur) loadListing(cur.piece); });
 start();
 }
 </script>
