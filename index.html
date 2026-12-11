@@ -141,6 +141,11 @@ p{margin:0 0 12px}
 .sw input{appearance:none;-webkit-appearance:none;width:52px;height:32px;border-radius:999px;background:#d9d2e6;position:relative;transition:.2s;flex:none;margin:0}
 .sw input::after{content:'';position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:50%;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.2);transition:.2s}
 .sw input:checked{background:var(--v)}.sw input:checked::after{left:23px}
+.chipbtn{border:0;cursor:pointer;font:inherit;color:#fff;font-weight:700;font-size:13px;display:inline-flex;align-items:center;gap:6px}
+.acc{display:flex;align-items:center;gap:12px;width:100%;padding:14px;border:0;border-top:1px solid var(--line);background:#fff;color:var(--ink);text-align:left;cursor:pointer;font:inherit}
+.acc:first-of-type{border-top:0}.acc .lt{width:44px;height:44px;border-radius:14px;display:grid;place-items:center;background:var(--soft);color:var(--v);font-weight:800;font-size:18px}
+.acc.on .lt{background:var(--v);color:#fff}.acc b{display:block}.acc span{color:var(--muted);font-size:13px}.acc .rm{margin-left:auto;border:0;background:none;color:var(--muted);font-size:13px;padding:6px}
+.vhide{border:0;background:none;color:var(--muted);font-size:12px;font-weight:700;padding:6px 0 0;cursor:pointer}
 .empty{padding:16px;text-align:center;color:var(--muted)}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
@@ -153,7 +158,7 @@ p{margin:0 0 12px}
 <script>
 {
 const API = 'https://thckdtivdqwcfzothtqx.supabase.co/functions/v1/rendo-scan';
-const KEY = 'rendoScan.token', INFO = 'rendoScan.info';
+const KEY = 'rendoScan.token', INFO = 'rendoScan.info', ACC = 'rendoScan.accounts';
 const CLOUD = 'M30 78 C16 78 10 66 15 57 C6 51 9 36 21 35 C20 22 34 15 44 22 C49 12 66 12 70 24 C82 21 92 32 87 43 C96 49 93 64 82 66 C83 76 72 82 63 77 C58 84 44 85 39 78 C36 79 33 79 30 78 Z';
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -185,12 +190,22 @@ async function api(a, body = {}) {
   try { r = await fetch(API, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({a, t: store.get(KEY), ...body})}); }
   catch { throw Error('Pas de connexion. Vérifie Internet ou le Wi-Fi.'); }
   const d = await r.json().catch(() => ({}));
-  if (r.status === 401) { store.del(KEY); store.del(INFO); }
+  if (r.status === 401) dropToken(body.t || store.get(KEY));
   if (!r.ok) throw Object.assign(Error(d.error || 'Erreur, réessaie.'), {status: r.status});
   return d;
 }
 const info = () => { try { return JSON.parse(store.get(INFO) || '{}'); } catch { return {}; } };
-const top = (back) => { const i = info(); return `<div class="top">${back ? `<button class="back" data-go="${back}" aria-label="Retour">${I.back}</button>` : ''}<span class="logo">ren<b>do</b><small>Scan</small></span><span class="spacer"></span>${i.letter ? `<span class="chip">${esc(i.session || 'Session')} · ${esc(i.letter)}</span>` : ''}</div>`; };
+/* Plusieurs sessions sur le même téléphone (ex. Mika · P et Mathéo · M) : une autorisation par session. */
+const accounts = () => { let a = []; try { a = JSON.parse(store.get(ACC) || '[]'); } catch {} if (!Array.isArray(a)) a = [];
+  const t = store.get(KEY); if (t && !a.some(x => x.t === t)) { const i = info(); a.push({t, session: i.session || '', letter: i.letter || ''}); store.set(ACC, JSON.stringify(a)); } return a; };
+const saveAccounts = a => store.set(ACC, JSON.stringify(a));
+function useAccount(acc) { store.set(KEY, acc.t); store.set(INFO, JSON.stringify({session: acc.session, letter: acc.letter})); }
+function addAccount(t, session, letter) { const a = accounts().filter(x => x.t !== t && !(letter && x.letter === letter)); a.push({t, session, letter}); saveAccounts(a); useAccount({t, session, letter}); }
+function dropToken(t) { const a = accounts().filter(x => x.t !== t); saveAccounts(a); if (store.get(KEY) === t) { if (a.length) useAccount(a[0]); else { store.del(KEY); store.del(INFO); } } }
+/** « P014 » d'une autre session : bascule toute seule sur la bonne session si ce téléphone y est autorisé. */
+function switchForSku(sku) { const L = (/^[A-Z]+/.exec(sku) || [''])[0], cur = info().letter || ''; if (!L || L === cur) return false;
+  const acc = accounts().find(x => x.letter === L); if (!acc) return false; useAccount(acc); toast(`Session ${acc.session || ''} · ${L}`); return true; }
+const top = (back) => { const i = info(); return `<div class="top">${back ? `<button class="back" data-go="${back}" aria-label="Retour">${I.back}</button>` : ''}<span class="logo">ren<b>do</b><small>Scan</small></span><span class="spacer"></span>${i.letter ? `<button class="chip chipbtn" data-act="acct">${esc(i.session || 'Session')} · ${esc(i.letter)} <span aria-hidden="true">⇄</span></button>` : ''}</div>`; };
 const loading = (t = 'Chargement…') => { app.innerHTML = `${top()}<div class="load"><div><div class="spin"></div>${esc(t)}</div></div>`; };
 const skuFrom = text => { const t = String(text || '').trim(); const h = t.includes('#') ? t.slice(t.indexOf('#') + 1) : t; const m = /^(?:sku[\s=]*)?([A-Za-z]{0,3}\s*\d{1,6})$/i.exec(decodeURIComponent(h).trim()); return m ? m[1].replace(/\s+/g, '').toUpperCase() : ''; };
 
@@ -207,13 +222,13 @@ function pairScreen(code) {
     return;
   }
   const ua = navigator.userAgent, guess = /iPhone/.test(ua) ? 'iPhone' : /Android/.test(ua) ? 'Android' : 'Téléphone';
-  app.innerHTML = `${top()}<div class="hero">${face(96, '#D197FF', 'open')}<h1>Autoriser ce téléphone ?</h1><p>Il pourra ouvrir et modifier tes pièces en scannant les étiquettes.</p></div>
+  app.innerHTML = `${top()}<div class="hero">${face(96, '#D197FF', 'open')}<h1>Autoriser ce téléphone ?</h1><p>${accounts().length ? 'Cette session s’ajoute à celles déjà sur ce téléphone : tu passeras de l’une à l’autre en haut à droite.' : 'Il pourra ouvrir et modifier tes pièces en scannant les étiquettes.'}</p></div>
   <form class="card pad stack" id="pf"><label for="pn"><b>Nom du téléphone</b></label><input class="search" id="pn" maxlength="40" value="${esc(guess + ' de ')}" autocomplete="off">
   <button class="btn primary" type="submit">Autoriser ce téléphone</button></form>${STANDALONE ? '' : `<div class="note warn">⚠️ Tu es dans le navigateur, pas dans l’appli. Mieux vaut d’abord installer rendo Scan sur l’écran d’accueil, l’ouvrir, puis scanner ce QR <b>depuis l’appli</b> : sinon l’icône te redemandera d’autoriser.</div>`}`;
   const n = document.getElementById('pn'); n.focus(); n.setSelectionRange(n.value.length, n.value.length);
   document.getElementById('pf').onsubmit = async e => {
     e.preventDefault(); loading('Appairage…');
-    try { const d = await api('pair', {code, name: n.value}); store.set(KEY, d.token); store.set(INFO, JSON.stringify({session: d.session, letter: d.letter})); history.replaceState(null, '', location.pathname); vibrate(60); toast('Téléphone autorisé ✅'); home(); }
+    try { const d = await api('pair', {code, name: n.value}); addAccount(d.token, d.session, d.letter); history.replaceState(null, '', location.pathname); vibrate(60); toast('Téléphone autorisé ✅'); home(); }
     catch (err) { notPaired(err.message); }
   };
 }
@@ -239,7 +254,7 @@ async function showLabel(saleId, title) {
   try {
     const r = await fetch(API.replace('rendo-scan', 'rendo-label'), {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({t: store.get(KEY), saleId})});
     d = await r.json().catch(() => ({}));
-    if (r.status === 401) { store.del(KEY); store.del(INFO); return notPaired(); }
+    if (r.status === 401) { dropToken(store.get(KEY)); return notPaired(); }
     if (!r.ok) throw Error(d.error || 'Erreur, réessaie.');
   } catch (e) { return toast(e.message === 'Failed to fetch' ? 'Pas de connexion. Vérifie Internet ou le Wi-Fi.' : e.message, true); }
   if (!d.pdf) return toast('Bordereau pas encore reçu : il arrive dès que rendo lit le mail Vinted sur le PC.', true);
@@ -283,7 +298,7 @@ async function capi(a, body = {}) {
   try { r = await fetch(COLIS, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({a, t: store.get(KEY), ...body})}); }
   catch { throw Error('Pas de connexion. Vérifie Internet ou le Wi-Fi.'); }
   const d = await r.json().catch(() => ({}));
-  if (r.status === 401) { store.del(KEY); store.del(INFO); }
+  if (r.status === 401) dropToken(store.get(KEY));
   if (!r.ok) throw Object.assign(Error(d.error || 'Erreur, réessaie.'), {status: r.status});
   return d;
 }
@@ -440,6 +455,7 @@ const feed = (msg, cls) => { const f = document.getElementById('feed'); if (!f) 
 /* ---------------- Fiche pièce ---------------- */
 let cur = null;
 async function openPiece(sku) {
+  switchForSku(sku);
   loading('Recherche de ' + sku + '…');
   try { cur = await api('piece', {sku}); renderPiece(); }
   catch (e) { if (e.status === 401) return notPaired(); toast(e.message, true); home(); }
@@ -620,7 +636,8 @@ async function showPending() {
 async function uploadItem(item, onProgress) {
   const CH = 5 * 1024 * 1024, parts = Math.max(1, Math.ceil(item.blob.size / CH));
   if (parts > 100) throw Error('Vidéo trop lourde.');
-  const st = await api('video_start', {saleId: item.saleId, kind: item.kind, parts, mime: item.type, bytes: item.blob.size});
+  const tk = item.t ? {t: item.t} : {};
+  const st = await api('video_start', {...tk, saleId: item.saleId, kind: item.kind, parts, mime: item.type, bytes: item.blob.size});
   for (let i = 0; i < parts; i++) {
     const slice = item.blob.slice(i * CH, Math.min(item.blob.size, (i + 1) * CH));
     let ok = false;
@@ -631,7 +648,7 @@ async function uploadItem(item, onProgress) {
     if (!ok) throw Error('Envoi coupé. Vérifie Internet puis touche « Envoyer ».');
     onProgress && onProgress((i + 1) / parts);
   }
-  await api('video_done', {id: st.id});
+  await api('video_done', {...tk, id: st.id});
   await qDel(item.id);
 }
 async function resendAll() {
@@ -685,7 +702,7 @@ async function recorder({saleId, kind, label}) {
       // 1. Sur le téléphone : la feuille de partage d'iOS propose « Enregistrer la vidéo ».
       try { if (navigator.canShare && navigator.canShare({files: [file]})) await navigator.share({files: [file]}); else { const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); } } catch {}
       // 2. Vers le cloud (puis Google Drive par le PC). Gardée dans l'appli tant que l'envoi n'est pas fini.
-      const item = {id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), saleId, kind, label, blob, type: blob.type || 'video/mp4', name, created: Date.now()};
+      const item = {id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), t: store.get(KEY), saleId, kind, label, blob, type: blob.type || 'video/mp4', name, created: Date.now()};
       await qPut(item);
       el.querySelector('.ctrl').innerHTML = `<div class="hint" id="ph">Envoi de la vidéo… ne ferme pas l’appli</div><div class="progress"><i id="pb"></i></div>`;
       try {
@@ -716,21 +733,41 @@ function closeRecorder() {
 const vchip = (x, kind) => { const st = x[kind], lbl = kind === 'pack' ? '📦 Emballage' : '📮 Dépôt';
   const t = st === 'delivered' ? `${lbl} ✓ Drive` : st === 'uploaded' ? `${lbl} ✓` : st === 'uploading' ? `${lbl} · envoi…` : `${lbl} · filmer`;
   return `<button class="vchip ${st === 'none' ? 'todo' : st === 'uploading' ? 'wait' : 'ok'}" data-film="${kind}" data-sale="${esc(x.id)}" data-label="${esc((x.sku || 'Vente') + ' · ' + x.title)}">${t}</button>`; };
+let vTodo = [];
 async function videosScreen() {
   loading('Chargement des ventes…');
-  let d; try { d = await api('sales'); } catch (e) { if (e.status === 401) return notPaired(); toast(e.message, true); return home(); }
-  const todo = d.sales.filter(x => x.pack === 'none' || x.drop === 'none').length;
+  let d, hidden; try { [d, hidden] = await Promise.all([api('sales'), vskips()]); } catch (e) { if (e.status === 401) return notPaired(); toast(e.message, true); return home(); }
+  const nHidden = d.sales.filter(x => hidden.has(x.id)).length;
+  d.sales = d.sales.filter(x => !hidden.has(x.id));
+  const todoIds = d.sales.filter(x => x.pack === 'none' || x.drop === 'none').map(x => x.id), todo = todoIds.length;
+  vTodo = todoIds;
   app.innerHTML = `${top('home')}<div id="pend"></div><div class="card pad" id="vlist"><h2>Vidéos preuves</h2>
     <p class="muted">Filme l’emballage puis le dépôt de chaque vente. Les vidéos restent sur ton téléphone et partent dans Google Drive › Vidéo preuve › ${esc(info().letter || '')}.</p>
-    ${todo ? `<div class="note warn">${todo} vente${todo > 1 ? 's' : ''} sans vidéo complète</div>` : d.sales.length ? '<div class="note ok">Toutes tes ventes sont filmées 👌</div>' : ''}
+    ${todo ? `<div class="note warn">${todo} vente${todo > 1 ? 's' : ''} sans vidéo complète</div><button class="btn soft" style="margin-bottom:10px" data-act="vhideall">Masquer ces ${todo} ventes (déjà filmées hors appli)</button>` : d.sales.length ? '<div class="note ok">Toutes tes ventes sont filmées 👌</div>' : ''}
     ${d.sales.length ? d.sales.map(x => `<div class="vrow"><div><b>${esc(x.sku || '—')} · ${esc(x.title)}${x.size ? ' · ' + esc(x.size) : ''}</b><span>${eur(x.amount)} · ${dateFr(x.date)}${x.buyer ? ' · ' + esc(x.buyer) : ''}</span></div>
-      <div class="vchips">${vchip(x, 'pack')}${vchip(x, 'drop')}</div></div>`).join('') : '<div class="empty">Aucune vente ces 60 derniers jours.</div>'}</div>`;
+      <div class="vchips">${vchip(x, 'pack')}${vchip(x, 'drop')}</div>${x.pack === 'none' || x.drop === 'none' ? `<button class="vhide" data-vhide="${esc(x.id)}">Masquer (déjà filmée)</button>` : ''}</div>`).join('') : '<div class="empty">Aucune vente ces 60 derniers jours.</div>'}
+    ${nHidden ? `<button class="vhide" style="margin-top:10px" data-act="vshow">${nHidden} vente${nHidden > 1 ? 's' : ''} masquée${nHidden > 1 ? 's' : ''} · réafficher</button>` : ''}</div>`;
   void showPending();
 }
 
+/* ---------------- Sessions sur ce téléphone ---------------- */
+function acctScreen() {
+  const a = accounts(), cur = store.get(KEY);
+  app.innerHTML = `${top('home')}<div class="hero">${face(80)}<h1>Changer de session</h1><p>Chaque session a son stock et ses ventes.</p></div>
+    <div class="card">${a.map((x, i) => `<div class="acc${x.t === cur ? ' on' : ''}" data-acct="${i}" role="button"><span class="lt">${esc(x.letter || '?')}</span><div><b>${esc(x.session || 'Session')}</b><span>${x.t === cur ? 'Session ouverte' : 'Toucher pour ouvrir'}</span></div><button class="rm" data-acctrm="${i}">Retirer</button></div>`).join('')}</div>
+    <div class="card pad stack" style="margin-top:14px"><h2>Ajouter une session</h2><p class="muted">Sur le PC, ouvre l’<b>autre session</b> dans rendo › <b>Réglages › Téléphones › Ajouter un téléphone</b>, puis scanne le QR avec le bouton ci-dessous.</p>
+    <button class="btn primary" data-act="pairscan">${I.scan} Scanner le QR d’appairage</button></div>`;
+}
+
+/* ---------------- Vidéos preuves : masquer les anciennes ventes ---------------- */
+async function vskips() { try { return new Set((await capi('vskips')).ids || []); } catch { return new Set(); } }
+
 /* ---------------- Navigation ---------------- */
 app.addEventListener('click', e => {
-  const b = e.target.closest('[data-act],[data-go],[data-pick],[data-open],[data-inv],[data-film],[data-bord],[data-colis]'); if (!b) return;
+  const b = e.target.closest('[data-acctrm],[data-acct],[data-vhide],[data-act],[data-go],[data-pick],[data-open],[data-inv],[data-film],[data-bord],[data-colis]'); if (!b) return;
+  if (b.dataset.acctrm) { const x = accounts()[+b.dataset.acctrm]; if (x && confirm(`Retirer la session ${x.session || ''} · ${x.letter || ''} de ce téléphone ?`)) { dropToken(x.t); toast('Session retirée'); } return accounts().length ? acctScreen() : notPaired(); }
+  if (b.dataset.acct) { const x = accounts()[+b.dataset.acct]; if (x) { useAccount(x); vibrate(30); toast(`Session ${x.session || ''} · ${x.letter || ''}`); } return start(); }
+  if (b.dataset.vhide) { b.disabled = true; return capi('vskip', {ids: [b.dataset.vhide]}).then(() => videosScreen()).catch(err => { b.disabled = false; toast(err.message, true); }); }
   if (b.dataset.colis) return colisStep(b.dataset.colis, false);
   if (b.dataset.bord) return showLabel(b.dataset.bord, b.dataset.label);
   if (b.dataset.film) return recorder({saleId: b.dataset.sale, kind: b.dataset.film, label: b.dataset.label});
@@ -744,6 +781,9 @@ app.addEventListener('click', e => {
   const a = b.dataset.act;
   if (a === 'scan') return scanner({title: 'Scanne l’étiquette de la pièce', onCode: openPiece}).then(c => c.onClose = null);
   if (a === 'pairscan') return scanner({title: 'Scanne le QR affiché sur le PC', onCode: () => toast('Ce n’est pas le QR d’appairage : scanne celui affiché sur le PC.', true)}).then(c => c.onClose = null);
+  if (a === 'acct') return acctScreen();
+  if (a === 'vhideall') { if (!vTodo.length || !confirm(`Masquer ${vTodo.length} vente${vTodo.length > 1 ? 's' : ''} de la liste ? (tu pourras les réafficher)`)) return; b.disabled = true; return capi('vskip', {ids: vTodo}).then(() => { toast('Ventes masquées'); videosScreen(); }).catch(err => { b.disabled = false; toast(err.message, true); }); }
+  if (a === 'vshow') { b.disabled = true; return capi('vskips').then(d => d.ids.length ? capi('vunskip', {ids: d.ids}) : null).then(() => videosScreen()).catch(err => { b.disabled = false; toast(err.message, true); }); }
   if (a === 'pack') return packMode();
   if (a === 'colis') return colisScreen();
   if (a === 'notif') return notifScreen();
@@ -777,7 +817,7 @@ async function start() {
   if (h === 'colis') { history.replaceState(null, '', location.pathname); return colisScreen(); }
   const sku = skuFrom(h);
   if (sku) return openPiece(sku);
-  try { const me = await api('me'); store.set(INFO, JSON.stringify({session: me.session, letter: me.letter})); home(); if ((await qAll()).length) resendAll(); }
+  try { const me = await api('me'); addAccount(store.get(KEY), me.session, me.letter); home(); if ((await qAll()).length) resendAll(); }
   catch (e) { if (e.status === 401) notPaired(); else { toast(e.message, true); home(); } }
 }
 window.addEventListener('hashchange', start);
