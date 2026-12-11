@@ -4,7 +4,7 @@ self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('push', e => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch { d = {title: 'rendo Scan', body: e.data ? e.data.text() : ''}; }
-  e.waitUntil(self.registration.showNotification(d.title || 'rendo Scan', {body: d.body || '', tag: d.tag, icon: 'icon.png', badge: 'icon.png', data: {url: d.url || './'}}));
+  e.waitUntil(self.registration.showNotification(d.title || 'rendo Scan', {body: d.body || '', tag: d.tag, silent: false, renotify: !!d.tag, icon: 'icon.png', badge: 'icon.png', data: {url: d.url || './'}}));
 });
 self.addEventListener('notificationclick', e => {
   e.notification.close();

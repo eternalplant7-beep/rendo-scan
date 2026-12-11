@@ -876,6 +876,16 @@ async function start() {
   try { const me = await api('me'); addAccount(store.get(KEY), me.session, me.letter); home(); if ((await qAll()).length) resendAll(); }
   catch (e) { if (e.status === 401) notPaired(); else { toast(e.message, true); home(); } }
 }
+/* Mise à jour automatique : si une nouvelle version est en ligne, l'appli se recharge toute seule (une fois). */
+const BUILD = '202612111610';
+async function checkUpdate() {
+  try {
+    const v = await fetch('version.json?t=' + Date.now(), {cache: 'no-store'}).then(r => r.json());
+    if (v.build && v.build !== BUILD && sessionStorage.getItem('rendoScan.reloaded') !== v.build) { sessionStorage.setItem('rendoScan.reloaded', v.build); location.reload(); }
+  } catch {}
+}
+checkUpdate();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
 window.addEventListener('hashchange', start);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && document.getElementById('annonce') && cur) loadListing(cur.piece); });
 start();
